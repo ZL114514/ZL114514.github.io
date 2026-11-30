@@ -53,6 +53,19 @@ trap 'rm -rf "$LOCK" 2>/dev/null || true' EXIT
     "$PY" scripts/tg_seed_reactions.py
   fi
 
+  # 空索引保护：tg_sync 抓取失败时会把缓存写成 0 条，导致 sitegen 拒绝生成、同步永久失败
+  # （2026-11-30 18:09 全量抓取失败就是这么把站点搞挂的：索引空 -> 每 10 分钟都 exit 1）
+  IDX_N=$("$PY" -c "import json;d=json.load(open('scripts/tg_posts.json'));print(len(d.get('index') or d.get('posts') or []))" 2>/dev/null || echo 0)
+  if [ "$IDX_N" = "0" ]; then
+    if [ -s scripts/.tg_posts.good ]; then
+      cp scripts/.tg_posts.good scripts/tg_posts.json
+      echo "!! 索引为空，已用上次的好缓存回填，中止本次同步"
+      exit 1
+    fi
+    echo "!! 索引为空且没有好缓存，中止"
+    exit 1
+  fi
+  cp scripts/tg_posts.json scripts/.tg_posts.good
   "$PY" scripts/sitegen.py || { echo "!! 生成失败，中止"; exit 1; }
 
   # 轻量同步遇上"啥也没改"是常态（10 分钟一次）：src/ 没动过就不重建、不重传，
